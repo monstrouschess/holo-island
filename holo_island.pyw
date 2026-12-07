@@ -970,7 +970,7 @@ class StatsChart(QFrame):
         p = QPainter(self); p.setRenderHint(QPainter.Antialiasing); a = self._area().adjusted(4, 14, -4, -4)
         aura, navc, _, _ = self.theme_fn(); c1 = QColor(navc[0]); c2 = QColor(navc[-1] if len(navc) > 1 else aura)
         p.setPen(QColor(245, 245, 247, 140)); p.setFont(QFont('Segoe UI', 7, QFont.DemiBold))
-        p.drawText(QRectF(a.left(), a.top() - 13, a.width(), 12), Qt.AlignLeft, 'LATEST SHORTS · VIEWS')
+        p.drawText(QRectF(a.left(), a.top() - 13, a.width(), 12), Qt.AlignLeft, 'LATEST UPLOADS · VIEWS')
         if not self.bars:
             p.drawText(a, Qt.AlignCenter, 'Loading your channel…' if CFG.get('yt_channel') else 'No channel yet: add yours ("yt_channel" in config)'); return
         vals = [v for _, v in self.bars]; mx = max(vals) or 1; n = len(vals)
@@ -4372,6 +4372,9 @@ class Island(QWidget):
         if info.get('done'):
             label = (self.rendering or {}).get('name') or 'Video'; start = (self.rendering or {}).get('start', time.time() - 60)
             self.rendering = None; path = info['done']; name = os.path.splitext(os.path.basename(path))[0]
+            seen = getattr(self, '_offered', set())
+            if path.lower() in seen: return
+            seen.add(path.lower()); self._offered = seen
             self.burst(QColor(255, 200, 110), QColor(255, 120, 80), QColor(255, 255, 255), n=56)
             ask = lambda nm: self.ask_confirm(f'{label} is ready: post it?', nm[:40], 'Post',
                              lambda: self._hub_cmd('social_upload', 'post my latest video to tiktok and youtube and instagram'), 'Getting it ready…')
@@ -4483,6 +4486,20 @@ class Island(QWidget):
                 for t, n in re.findall(r'"accessibilityText":"((?:[^"\\]|\\.)*?), ([\d.,]+[KM]?) views', sh)[:12]:
                     k = n.upper(); val = float(k[:-1].replace(',', '')) * (1000 if k.endswith('K') else 1e6) if k[-1] in 'KM' else float(k.replace(',', ''))
                     shorts.append((json.loads('"' + t + '"'), int(val)))
+                uploads = []                                      # every upload, newest first (normal videos too), from the channel's feed
+                try:
+                    import xml.etree.ElementTree as ET
+                    cid = (re.findall(r'"externalId":"(UC[\w-]{22})"', about) or re.findall(r'"channelId":"(UC[\w-]{22})"', about) or [''])[0]
+                    if cid:
+                        ns = {'a': 'http://www.w3.org/2005/Atom', 'm': 'http://search.yahoo.com/mrss/'}
+                        root = ET.fromstring(cmds._get(f'https://www.youtube.com/feeds/videos.xml?channel_id={cid}').encode('utf-8'))
+                        best = {t: v for t, v in shorts}                       # the Shorts page is often fresher than the feed
+                        for e in root.findall('a:entry', ns)[:15]:
+                            t = e.find('a:title', ns).text or ''; stt = e.find('m:group/m:community/m:statistics', ns)
+                            v = int(stt.get('views')) if stt is not None and stt.get('views') else 0
+                            uploads.append((t, max(v, best.get(t, 0))))
+                except Exception: uploads = []
+                if uploads: shorts = uploads
                 if subs is None and views is None: raise ValueError('no numbers')
                 now = time.time()
                 if not self.yt_hist or self.yt_hist[-1][1:] != [subs, views] or now - self.yt_hist[-1][0] > 1800:
@@ -5609,6 +5626,24 @@ def main():
                 if d.get('open_reply'): QTimer.singleShot(1200, isl.open_reply)
             except Exception: pass
     tm = QTimer(isl); tm.timeout.connect(_test_msg); tm.start(1000)
+    # New-video watcher: any finished video that lands anywhere on your PC (Windows search, once a minute, no folder crawling)
+    # -> "ready: post it?" card. Game clips (Medal / OBS / Xbox) are skipped. Off with "video_popups": false.
+    def video_watch():
+        t0 = time.time(); last = None; size = {}
+        while True:
+            time.sleep(60)
+            try:
+                if not CFG.get('video_popups', True) or isl.hidden_for_fs or not hasattr(isl, 'nova_cmds'): continue
+                vids = isl.nova_cmds.newest_videos(1)
+                if not vids: continue
+                p = vids[0]
+                if p == last or os.path.getmtime(p) < t0 or isl.rendering: continue
+                sz = os.path.getsize(p)
+                if size.get(p) != sz: size = {p: sz}; continue           # still being written: check again next minute
+                last = p
+                if isl.nova_cmds._has_audio(p): isl.ui.emit(lambda p=p: isl.render_update({'done': p}))
+            except Exception: pass
+    threading.Thread(target=video_watch, daemon=True).start()
     # What If render watcher: spots a Remotion render, shows it on the island, then offers to post the finished video
     def render_watch():
         import psutil

@@ -973,8 +973,29 @@ class Commands:
             return 'audio' in out
         except Exception: return True
 
+    CLIP_DIRS = ('\\medal\\', '\\obs\\', 'replay', '\\captures\\', '\\clips\\', '\\appdata\\', '\\temp\\', '\\cache', '\\node_modules\\', '\\$recycle.bin\\')
+    def newest_videos(self, n=12, clips=False):
+        """Newest .mp4 / .mov files anywhere on your PC, newest first, from Windows' search index (instant, every drive it
+        indexes). Game clips (Medal, OBS, Xbox captures) and app caches are skipped unless clips=True. [] if the index is off."""
+        try:
+            import comtypes, comtypes.client
+            comtypes.CoInitialize()
+            cn = comtypes.client.CreateObject('ADODB.Connection', dynamic=True)
+            cn.Open("Provider=Search.CollatorDSO;Extended Properties='Application=Windows';")
+            rs = comtypes.client.CreateObject('ADODB.Recordset', dynamic=True)
+            rs.Open(f"SELECT TOP {n * 4} System.ItemPathDisplay FROM SystemIndex WHERE (System.FileExtension = '.mp4' OR "
+                    "System.FileExtension = '.mov') AND System.Size > 300000 ORDER BY System.DateModified DESC", cn)
+            out = []
+            while not rs.EOF and len(out) < n:
+                p = rs.Fields.Item(0).Value; rs.MoveNext()
+                if p and os.path.exists(p) and (clips or not any(c in p.lower() for c in self.CLIP_DIRS)): out.append(p)
+            rs.Close(); cn.Close(); return out
+        except Exception: return []
+
     def latest_video(self):
-        """Newest finished video WITH sound: What If renders first, then Videos / Desktop / Downloads."""
+        """Newest finished video WITH sound, anywhere on your PC (Windows search), else Videos / Desktop / Downloads."""
+        for p in self.newest_videos(12):
+            if self._has_audio(p): return p
         try:   # the REAL Downloads folder (yours is on D:, not the default C: one)
             import winreg
             with winreg.OpenKey(winreg.HKEY_CURRENT_USER, r'Software\Microsoft\Windows\CurrentVersion\Explorer\User Shell Folders') as k:
