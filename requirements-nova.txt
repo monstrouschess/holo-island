@@ -1,0 +1,7 @@
+# Optional: Nova, the "Hey Nova" voice assistant (big downloads; see README). Install with:
+#   python -m pip install -r requirements-nova.txt
+sounddevice>=0.4
+vosk>=0.3.45
+faster-whisper>=1.0
+kokoro-onnx>=0.4
+onnxruntime>=1.17

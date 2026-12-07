@@ -1,0 +1,14 @@
+__pycache__/
+*.pyc
+*.bak
+*.bak-*
+*.log
+*.txt
+!requirements*.txt
+claude_status.json
+models/
+sounds/
+icons/
+voice_samples/
+presentmon/
+.env
