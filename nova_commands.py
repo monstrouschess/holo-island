@@ -1066,13 +1066,14 @@ class Commands:
         if re.search(r'\b(socials?|all|everywhere)\b', t): sites = ['tiktok', 'youtube', 'instagram']
         else: sites = [s for s, p in (('tiktok', r'tik ?tok'), ('youtube', r'youtube|yt\b'), ('instagram', r'insta')) if re.search(p, t)]
         if not sites: return 'Which one: TikTok, YouTube or Instagram?'
-        video = self.env['CFG'].get('upload_video') or self.latest_video()
+        picked = self.__dict__.pop('pick_video', None)            # chosen with the card's up / down buttons
+        video = self.env['CFG'].get('upload_video') or picked or self.latest_video()
         if not video: return "I can't find a finished video with sound. Make sure the final video is exported first."
         cap_file = os.path.splitext(video)[0] + '.caption.txt'
         if not os.path.exists(cap_file): cap_file = os.path.join(os.path.dirname(video), 'caption.txt')
         caption = open(cap_file, encoding='utf-8').read().strip() if os.path.exists(cap_file) else ''
-        names = ' and '.join(s.title() for s in sites)
-        if not caption:          # write one from the episode, then ask you to confirm it like normal
+        names = ' and '.join({'tiktok': 'TikTok', 'youtube': 'YouTube', 'instagram': 'Instagram'}.get(s, s.title()) for s in sites)
+        if not caption and not picked:          # write one from the episode, then ask you to confirm it like normal
             self._ulog(f'no caption for {video}: writing one')
             def make():
                 f = self.auto_caption(video)
@@ -1103,7 +1104,15 @@ class Commands:
                 self.isl.announce.emit(' '.join(msgs))
             threading.Thread(target=job, daemon=True).start()
         name = os.path.splitext(os.path.basename(video))[0]
-        self.isl.ask_confirm(f'Post to {names}?', f'{name[:34]} · “{caption[:30]}”', 'Post', go, f'Uploading to {names}. I’ll tell you when it’s live.')
+        if not picked or not getattr(self, '_recent_videos', None):    # your newest videos with sound, to flip through
+            vids = [p for p in self.newest_videos(10) if self._has_audio(p)][:8]
+            self._recent_videos = vids if video in vids else [video] + vids[:7]
+        vids = self._recent_videos; vi = vids.index(video) if video in vids else 0
+        def flip(step):
+            self.pick_video = vids[(vi + step) % len(vids)]; self.social_upload(m, t)
+        body = (f'{vi + 1}/{len(vids)} · ' if len(vids) > 1 else '') + name[:34] + (f' · “{caption[:30]}”' if caption else ' · no caption')
+        self.isl.ask_confirm(f'Post to {names}?', body, 'Post', go, f'Uploading to {names}. I’ll tell you when it’s live.',
+                             flip=flip if len(vids) > 1 else None)
         return ''
 
     # ------------------------------------------------------------ "tell me when my render is done"

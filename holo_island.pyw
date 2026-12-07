@@ -3133,7 +3133,14 @@ class Island(QWidget):
         self.pm_open = QPushButton('Open'); self.pm_open.setObjectName('chip')
         self.pm_open.clicked.connect(lambda: self.confirm_no() if self.confirm else self.call_decline() if (self.msg or {}).get('call') else (self._end_msg() if (self.msg or {}).get('wrap') else
                                      self.open_web_msg(self.msg['app']) if (self.msg or {}).get('app') in ('WhatsApp', 'YouTube') else self.open_msg_app()))
-        ml.addWidget(self.pm_reply); ml.addWidget(self.pm_open)
+        self.pm_nav = QWidget(); nv = QVBoxLayout(self.pm_nav); nv.setContentsMargins(0, 0, 0, 0); nv.setSpacing(3)
+        for glyph, step, tip in (('\uE70E', -1, 'Newer video'), ('\uE70D', 1, 'Older video')):
+            b = QPushButton(glyph); b.setFixedSize(24, 20); b.setCursor(Qt.PointingHandCursor); b.setToolTip(tip)
+            b.setStyleSheet(f"QPushButton {{ font-family: '{ICONF}'; font-size: 9px; color: white; border: none; border-radius: 8px;"
+                            " background: rgba(255,255,255,0.10); padding: 0; } QPushButton:hover { background: rgba(255,255,255,0.24); }")
+            b.clicked.connect(lambda _=False, s=step: self.confirm and self.confirm.get('flip') and self.confirm['flip'](s)); nv.addWidget(b)
+        self.pm_nav.hide()
+        ml.addWidget(self.pm_nav); ml.addWidget(self.pm_reply); ml.addWidget(self.pm_open)
         outer.addWidget(self.p_msgw); self.p_msgw.hide()
 
     # ---- idle sky scene: grass in the wind, the sun crossing the pill, then the moon, stars and fireflies
@@ -3321,13 +3328,17 @@ class Island(QWidget):
     def render_pill(self):
         if self.confirm:
             self.p_row.hide(); self.p_msgw.show(); c = self.confirm
-            self.pm_title.setText(self.pm_title.fontMetrics().elidedText('✦ ' + c['title'], Qt.ElideRight, 220))
-            self.pm_body.setText(self.pm_body.fontMetrics().elidedText(c['body'], Qt.ElideRight, 220))
+            self.pm_nav.setVisible(bool(c.get('flip')))
+            room = max(110, self.pill_width() - 20 - 18 - 44 - 12 - (36 if c.get('flip') else 0)
+                       - sum(b.sizeHint().width() + 12 for b in (self.pm_reply, self.pm_open)) - 6)
+            self.pm_title.setText(self.pm_title.fontMetrics().elidedText('✦ ' + c['title'], Qt.ElideRight, room))
+            self.pm_body.setText(self.pm_body.fontMetrics().elidedText(c['body'], Qt.ElideRight, room))
             self.pm_icon.setPixmap(self._confirm_icon(c['title']))
             for b in (self.pm_reply, self.pm_open): b.setMinimumSize(0, 0); b.setMaximumSize(16777215, 16777215); b.setToolTip('')
             self.pm_reply.setStyleSheet('background: rgb(88,101,242); color:white; border: none; border-radius: 11px; padding: 5px 14px;'); self.pm_open.setStyleSheet('border: none; border-radius: 11px; padding: 5px 14px;')
             self.pm_reply.setVisible(True); self.pm_reply.setText(c['btn']); self.pm_open.setText('Cancel')
             return
+        self.pm_nav.hide()
         if self.msg:
             self.p_row.hide(); self.p_msgw.show()
             fm = self.pm_title.fontMetrics(); call = self.msg.get('call')
@@ -3582,9 +3593,13 @@ class Island(QWidget):
         if 'shut' in t: return self._glyph_tile('', QColor(255, 59, 48, 70), QColor(255, 140, 130))
         return self._glyph_tile('', QColor(255, 255, 255, 30))                                                             # check mark
 
-    def ask_confirm(self, title, body, btn, fn, done_msg):
-        """Messages / calls: show a card AND ask out loud; you answer by voice (yes/no) or with the buttons."""
-        self.confirm = {'title': title, 'body': body, 'btn': btn, 'fn': fn, 'done': done_msg}
+    def ask_confirm(self, title, body, btn, fn, done_msg, **extra):
+        """Messages / calls: show a card AND ask out loud; you answer by voice (yes/no) or with the buttons.
+        extra: flip=fn(step) adds up / down buttons that swap what the card is about (e.g. which video to post)."""
+        flipping = bool(self.confirm and extra.get('flip'))
+        self.confirm = {'title': title, 'body': body, 'btn': btn, 'fn': fn, 'done': done_msg, **extra}
+        if flipping:                                                # same card, next video: just redraw, no new question
+            self.render_pill(); self._confirm_timer.start(20000); return
         self.nova_listening = False; self.render_pill(); self.morph(); self._pulse(self.p_msgw, 0)
         q = f"{title.rstrip('?')}: {body.strip('“”')}. Should I?" if body and not body.startswith('Say') else title
         say = getattr(self, 'nova_say', None)
