@@ -989,8 +989,51 @@ class Commands:
             while not rs.EOF and len(out) < n:
                 p = rs.Fields.Item(0).Value; rs.MoveNext()
                 if p and os.path.exists(p) and (clips or not any(c in p.lower() for c in self.CLIP_DIRS)): out.append(p)
-            rs.Close(); cn.Close(); return out
-        except Exception: return []
+            rs.Close(); cn.Close()
+        except Exception: out = []
+        extra = self._folder_videos()                                  # places Windows doesn't index (Claude sessions, your extra folders)
+        allv = {os.path.normcase(p): p for p in out + extra}
+        def mt(p):
+            try: return os.path.getmtime(p)
+            except OSError: return 0
+        return sorted(allv.values(), key=mt, reverse=True)[:n]
+
+    def _folder_videos(self):
+        """Videos in folders Windows search skips: the folders your Claude sessions work in (AppData\\Local\\Claude-Data)
+        plus any "video_dirs" in config. Walked at most every 30 s, node_modules / .git / caches skipped."""
+        now = time.time(); c = getattr(self, '_fv_cache', None)
+        if c and now - c[0] < 30: return c[1]
+        import glob
+        roots = [os.path.expandvars(d) for d in self.env['CFG'].get('video_dirs', [])]
+        roots += glob.glob(os.path.expandvars(r'%LOCALAPPDATA%\Claude-Data\*\scratch-workspaces'))
+        skip = {'node_modules', '.git', '__pycache__', '.cache', 'cache', 'public', 'remotion', '.venv', 'venv'}
+        found = []
+        for r in roots:
+            base = r.rstrip('\\').count(os.sep)
+            for root, dirs, files in os.walk(r):
+                if root.count(os.sep) - base >= 7: dirs[:] = []
+                dirs[:] = [d for d in dirs if d.lower() not in skip and not d.startswith('.')]
+                for f in files:
+                    if f.lower().endswith(('.mp4', '.mov')):
+                        p = os.path.join(root, f)
+                        try:
+                            if os.path.getsize(p) > 300000 and now - os.path.getmtime(p) < 30 * 86400: found.append(p)
+                        except OSError: pass
+        self._fv_cache = (now, found); return found
+
+    def _csv_caption(self, video):
+        """A captions.csv next to the video (columns: file, [title,] caption) -> its caption saved as a small text file."""
+        import csv, tempfile
+        f = os.path.join(os.path.dirname(video), 'captions.csv')
+        if not os.path.exists(f): return None
+        try:
+            for row in csv.DictReader(open(f, encoding='utf-8-sig', newline='')):
+                low = {k.strip().lower(): (v or '').strip() for k, v in row.items() if k}
+                if os.path.basename(low.get('file', '')).lower() == os.path.basename(video).lower() and low.get('caption'):
+                    out = os.path.join(tempfile.gettempdir(), 'holo_caption_' + os.path.splitext(os.path.basename(video))[0] + '.txt')
+                    open(out, 'w', encoding='utf-8').write(low['caption']); return out
+        except Exception: pass
+        return None
 
     def latest_video(self):
         """Newest finished video WITH sound, anywhere on your PC (Windows search), else Videos / Desktop / Downloads."""
@@ -1071,6 +1114,7 @@ class Commands:
         if not video: return "I can't find a finished video with sound. Make sure the final video is exported first."
         cap_file = os.path.splitext(video)[0] + '.caption.txt'
         if not os.path.exists(cap_file): cap_file = os.path.join(os.path.dirname(video), 'caption.txt')
+        if not os.path.exists(cap_file): cap_file = self._csv_caption(video) or cap_file
         caption = open(cap_file, encoding='utf-8').read().strip() if os.path.exists(cap_file) else ''
         names = ' and '.join({'tiktok': 'TikTok', 'youtube': 'YouTube', 'instagram': 'Instagram'}.get(s, s.title()) for s in sites)
         if not caption and not picked:          # write one from the episode, then ask you to confirm it like normal
