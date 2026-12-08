@@ -1021,6 +1021,37 @@ class Commands:
                         except OSError: pass
         self._fv_cache = (now, found); return found
 
+    def _can_auto_caption(self, video):
+        m = re.search(r'day\s*(\d+)', os.path.basename(video), re.I); studio = (self.env['CFG'].get('watch_dirs') or [''])[0]
+        return bool(m and studio and any(os.path.exists(os.path.join(studio, *sub, f'interview-{m.group(1)}', 'shotlist.md')) for sub in ((), ('series',))))
+
+    def postable_videos(self, limit=60):
+        """Every finished video in your stories folder ("videos_dir", all series) plus new videos with sound from anywhere
+        else (Claude sessions, Videos, Downloads...), newest first. Sound checks are cached and run side by side."""
+        found = {}
+        vd = self.env['CFG'].get('videos_dir', '')
+        if vd and os.path.isdir(vd):
+            for root, dirs, files in os.walk(vd):
+                dirs[:] = [d for d in dirs if d.lower() not in ('node_modules', '.git')]
+                for f in files:
+                    if f.lower().endswith(('.mp4', '.mov')): found[os.path.normcase(os.path.join(root, f))] = os.path.join(root, f)
+        others = [p for p in self.newest_videos(20) if os.path.normcase(p) not in found]
+        cache = getattr(self, '_audio_cache', {})
+        def audio(p):
+            try: key = (p, os.path.getmtime(p))
+            except OSError: return False
+            if key not in cache: cache[key] = self._has_audio(p)
+            return cache[key]
+        from concurrent.futures import ThreadPoolExecutor
+        with ThreadPoolExecutor(8) as ex: ok = list(ex.map(audio, others))
+        self._audio_cache = cache
+        for p, a in zip(others, ok):
+            if a: found[os.path.normcase(p)] = p
+        def mt(p):
+            try: return os.path.getmtime(p)
+            except OSError: return 0
+        return sorted(found.values(), key=mt, reverse=True)[:limit]
+
     def _csv_caption(self, video):
         """A captions.csv next to the video (columns: file, [title,] caption) -> its caption saved as a small text file."""
         import csv, tempfile
@@ -1117,13 +1148,13 @@ class Commands:
         if not os.path.exists(cap_file): cap_file = self._csv_caption(video) or cap_file
         caption = open(cap_file, encoding='utf-8').read().strip() if os.path.exists(cap_file) else ''
         names = ' and '.join({'tiktok': 'TikTok', 'youtube': 'YouTube', 'instagram': 'Instagram'}.get(s, s.title()) for s in sites)
-        if not caption and not picked:          # write one from the episode, then ask you to confirm it like normal
+        if not caption and not picked and self._can_auto_caption(video):   # What If episode: write one, then ask you like normal
             self._ulog(f'no caption for {video}: writing one')
             def make():
                 f = self.auto_caption(video)
                 ui = getattr(self.isl, 'ui', None)
                 if f and ui: ui.emit(lambda: self.social_upload(m, t))
-                elif ui: ui.emit(lambda: self.isl.notify('⚠', 'No caption, and no episode to write one from', None, None, 3000))
+                elif ui: ui.emit(lambda: (setattr(self, 'pick_video', video), self.social_upload(m, t)))     # couldn't: show the card anyway
             threading.Thread(target=make, daemon=True).start()
             return f'{os.path.basename(video)[:40]} has no caption yet, so I\'m writing one from the episode. One sec.'
         def go():
@@ -1148,9 +1179,9 @@ class Commands:
                 self.isl.announce.emit(' '.join(msgs))
             threading.Thread(target=job, daemon=True).start()
         name = os.path.splitext(os.path.basename(video))[0]
-        if not picked or not getattr(self, '_recent_videos', None):    # your newest videos with sound, to flip through
-            vids = [p for p in self.newest_videos(10) if self._has_audio(p)][:8]
-            self._recent_videos = vids if video in vids else [video] + vids[:7]
+        if not picked or not getattr(self, '_recent_videos', None):    # everything you could post, to flip through
+            vids = self.postable_videos()
+            self._recent_videos = vids if video in vids else [video] + vids
         vids = self._recent_videos; vi = vids.index(video) if video in vids else 0
         def flip(step):
             self.pick_video = vids[(vi + step) % len(vids)]; self.social_upload(m, t)

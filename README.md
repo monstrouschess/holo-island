@@ -26,13 +26,14 @@ Built for gaming PCs, and made by vibe coding with Claude.
 
 ## Install (Windows 10/11)
 
-1. Install **Python 3.12** from [python.org](https://www.python.org/downloads/). Tick **"Add python.exe to PATH"**.
-2. Download this repo: the green **Code** button, then **Download ZIP**. Unzip it somewhere it can stay, for example `Documents\holo-island`.
-3. Double-click **`install.bat`**. It installs what's needed and asks whether to start with Windows and whether to show Claude's status.
+1. Download this repo: the green **Code** button, then **Download ZIP**. Unzip it somewhere it can stay, for example `Documents\holo-island`.
+2. Double-click **`install.bat`**. It installs what's needed and asks whether to start with Windows and whether to show Claude's status.
+   - Holo Island needs **Python 3.12**: one of the Windows packages it uses doesn't work on 3.13 or newer yet. If you don't have 3.12, `install.bat` installs it for you. Any other Python versions you have stay as they are.
+   - Already tried with a newer Python and got `Failed building wheel for winsdk`? Just run `install.bat` again.
 
 On first start, the island **finds your apps** (Discord, Steam, Spotify, your games…) and **asks for your city** for the weather. You can change everything after that with the **Edit** buttons.
 
-To start it by hand, double-click `holo_island.pyw`. To quit, right-click the island's icon in the system tray and choose **Quit**.
+To start it by hand, double-click `start.bat`. To quit, right-click the island's icon in the system tray and choose **Quit**.
 
 ## Settings file
 
