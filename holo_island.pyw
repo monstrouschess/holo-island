@@ -2011,7 +2011,9 @@ class PillMirror(QWidget):
         w, h = self.isl.width(), self.isl.height(); g = sc.geometry(); off = int(CFG.get('top_offset', 26))
         y = g.y() + g.height() - h - off if self.isl.bottom else g.y() + off
         r = QRect(g.x() + (g.width() - w) // 2, y, w, h)
-        if r != self.geometry(): self.setGeometry(r); self.dirty = True
+        if r != self.geometry() or (self.windowHandle() and self.windowHandle().screen() is not sc):
+            if self.windowHandle() and self.windowHandle().screen() is not sc: self.windowHandle().setScreen(sc)
+            self.setGeometry(r); self.dirty = True
         if not self.isVisible(): self.show(); self.dirty = True
         self.n += 1
         if self.n % 10 == 0:
@@ -5028,6 +5030,9 @@ class Island(QWidget):
         if pid.value == os.getpid():                                   # you're using the island itself: leave everything where it is
             if self.isVisible(): u32.SetWindowPos(int(self.winId()), -1, 0, 0, 0, 0, 0x0013)
             return
+        if self.isVisible() and not self.expanded and self.anim.state() != QPropertyAnimation.Running and self.hover_anim.state() != QVariantAnimation.Running:
+            want = self.pill_rect()
+            if abs(self.x() - want.x()) > 3 or abs(self.y() - want.y()) > 3: self._place()       # knocked out of place: back to the top
         fs = foreground_fullscreen({int(self.winId())}) or self._game_focused()      # a game in focus counts too
         fsc = window_screen(fg) if fs and len(QGuiApplication.screens()) > 1 else None
         if fs and not self.hidden_for_fs:
@@ -5530,6 +5535,10 @@ def main():
     worker = Worker(); isl = Island(worker)
     isl._bounce = PressBounce(); app.installEventFilter(isl._bounce)
     isl.mirror = PillMirror(isl)
+    def _screens_changed(*_):
+        for ms in (800, 3000, 8000): QTimer.singleShot(ms, lambda: (not isl.expanded) and isl._place())
+        QTimer.singleShot(7000, isl.desktop_tidy)                # desktop icons back in their blocks too
+    app.screenAdded.connect(_screens_changed); app.screenRemoved.connect(_screens_changed); app.primaryScreenChanged.connect(_screens_changed)
     if not CFG.get('setup_done', True): QTimer.singleShot(2500, isl.first_run_setup)
     tray = QSystemTrayIcon(tray_icon()); tray.setToolTip('Holo Island')
     m = QMenu()
